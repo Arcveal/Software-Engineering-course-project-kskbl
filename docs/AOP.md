@@ -19,7 +19,7 @@
 | T10 异常 | 目标异常在链尾解包 InvocationTargetException 后原样抛出；计时与日志的 finally 依内到外执行。 | t10_targetExceptionPropagatesAfterBothFinallyBlocks（assertSame 校验同一异常实例） |
 | T11 注入 | 依赖解析返回的是代理，注入到其他 Bean 后仍增强；按具体实现类查询在 DefaultBeanFactory.checkedLookup 的 type.isInstance 处失败并提示按接口获取。 | t11_proxyInjectedIntoAnotherBeanStaysEnhanced、t11_lookupByImplementationClassFailsExplicitly |
 | T12 统计 | MetricsBeanFactory 装饰 BeanFactory，名称与类型两个入口各计一次；成功累加成功数，运行时异常先记失败再原样抛出。 | BeanMetricsTest.t12_countsBothEntriesAndRethrowsFailure（3 次调用得 2 成功 1 失败） |
-| T13 口径 | 状态校验位于统计之外：注册、启动、构造注入、关闭、读取快照均不计数；关闭后查询被拒绝且不计数；装饰不改变作用域与代理语义。 | t13_internalLookupsRegistrationAndLifecycleAreNotCounted、t13_decoratedFactoryKeepsScopeAndProxySemantics |
+| T13 口径 | 显式查询各计一次，包括被状态检查拒绝的请求。注册、启动、构造注入、关闭和快照不计数。 | BeanMetricsTest、IntegrationBoundaryTest |
 
 额外边界：@Monitored 标在无接口类上在创建 Bean 时即报错（monitoredClassWithoutInterfaceIsRejectedAtCreation）；未标注的 Bean 直接返回原对象，不产生代理。测试全部使用断言，不以控制台输出代替。
 
@@ -95,7 +95,7 @@ classDiagram
 
 **框架决策**　把目标调用做成链尾的 TargetInvocationInterceptor，而不是让计时拦截器顺手反射调用。这样“记录 target 标记”和“真正执行目标”在同一个位置，链上任何一环都无法让目标执行两次，同时也让 T09 的轨迹顺序在代码结构上直读即可得到。与之相对，若把反射调用写在 ReflectiveMethodInvocation 的 proceed 里并顺带打印标记，调用上下文就要额外持有轨迹回调，职责反而混乱。
 
-**第二个决策**　状态校验留在 MiniApplicationContext，位于 MetricsBeanFactory 之外。基线把 require 放在 try 内，关闭后的一次拒绝查询会记一次失败；本项目按 T13 要求“关闭不计数”，因此把校验前移到计数之前。这一改动有对照数据，见第 5 节。
+**第二个决策**　上下文向装饰器提供状态检查回调。每次显式查询在装饰器内先检查状态，通过后才进入底层工厂。拒绝访问时保留原异常并计一次失败。
 
 ## 4. 执行模型与调用时序
 
@@ -114,8 +114,8 @@ sequenceDiagram
     participant G as TargetInvocationInterceptor
     participant S as VenueService
     U->>C: getBean(VenueOperations.class)
-    C->>C: require(RUNNING)
     C->>M: getBean(type)
+    M->>C: 状态检查回调 require(RUNNING)
     M->>F: 按类型查找，注入依赖时不再经过 M
     F-->>M: 单例代理
     M-->>C: 成功数 +1
@@ -173,14 +173,14 @@ java "-Dstdout.encoding=UTF-8" -cp "demo-venue/target/classes;minispring-core/ta
 
 **对照实验结论**　把 AopProxyTest 放到基线 98671ff 上运行，6 项全部通过，说明旧的 ProxyFactory 已经满足 T09–T11 的可观察行为，本次改造是把内联的 trace 语句替换为拦截器链，属于结构重构而非行为修复。测试能否证明链真的存在？不能，它只能保证对外语义不变；链的合理性由 T12–T13 与结构本身承担。
 
-统计口径的差异则真实存在。同一个探针在基线上得到 `BeanAccessStats[totalRequests=2, successfulRequests=1, failedRequests=1]`，本分支为 `totalRequests=1, successfulRequests=1, failedRequests=0`：基线把关闭后的拒绝查询计了一次失败，本分支按 T13 把状态校验移到计数之外，关闭、注册、启动、快照读取都不再计数。
+历史对照中，先成功查询一次，再关闭并查询一次，基线共统计两次，而 feature/aop 初版统计一次。合并后按任务书 4.5 区分关闭操作和关闭后的查询。前者不计数，后者是一次显式请求。新增 IntegrationBoundaryTest 后，修正前启动前的失败请求实测为零，修正后两种状态拒绝均计入失败。
 
 场地演示输出与基线一致：轨迹五条（timer-end 后带纳秒），登记总数 1，模拟邮件 1 条，访问统计 totalRequests=2、successfulRequests=2、failedRequests=0。
 
 ## 6. AI 辅助记录与个人总结草稿
 
-AI 协助梳理 TASK 中 T09–T13 的判定点、起草拦截器链与装饰器实现，并执行上述对照实验。人工复核需重点检查三处：一是链下标是否每次调用都从 0 开始（若复用 invocation，第二次调用会跳过全部拦截器直接执行目标）；二是状态校验放在计数之外是否影响既有 T01 用例（关闭后与未启动时仍抛 IllegalStateException，只是不再计数）；三是 MetricsBeanFactory 只装饰两个入口，内部注入是否会漏计或重计（由 t13 的构造注入断言覆盖）。
+AI 协助拟定 T09–T13、起草拦截链和装饰器并执行对照实验。回归检查包括每次调用独立建链、非法状态仍抛原异常、依赖递归不增加计数。
 
 **个人总结草稿**　我负责 T09–T13。在已有的接口代理和统计基线上，我把四行内嵌的 trace 语句拆成可组合的拦截器链，并把计数从上下文移进独立的装饰器。最需要注意的地方是“调用上下文”的生命周期：拦截器链的下标是有状态的，一旦复用就会让第二次调用绕过增强，所以每次调用都必须新建链。另一个收获是对照实验——同样的测试在基线上也能通过，说明可观察行为的一致性本身就是重构的安全网，而真正被我改变的是关闭场景下的统计口径。
 
-贡献比例待小组统一确认。个人总结与人工复核记录由本人核对后交组长汇总。
+小组确认贡献比例为 20%。个人总结与人工复核记录由本人核对后交组长汇总。

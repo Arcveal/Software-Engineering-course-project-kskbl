@@ -17,7 +17,7 @@ public final class MiniApplicationContext implements BeanFactory, AutoCloseable 
 
     public MiniApplicationContext(Consumer<String> trace) {
         factory = new DefaultBeanFactory(new ProxyFactory(Objects.requireNonNull(trace)));
-        metrics = new MetricsBeanFactory(factory);
+        metrics = new MetricsBeanFactory(factory, () -> require(State.RUNNING));
     }
 
     public void register(String name, Class<?> type, ScopeType scope) {
@@ -33,16 +33,14 @@ public final class MiniApplicationContext implements BeanFactory, AutoCloseable 
         state = State.RUNNING;
     }
 
-    // 状态校验在统计之外：未启动或已关闭的查询被拒绝，且不进入访问统计。
+    // 显式查询计一次。装饰器在调用工厂前执行上下文的状态检查。
     @Override
     public Object getBean(String name) {
-        require(State.RUNNING);
         return metrics.getBean(name);
     }
 
     @Override
     public <T> T getBean(Class<T> type) {
-        require(State.RUNNING);
         return metrics.getBean(type);
     }
 

@@ -78,8 +78,9 @@ class BeanMetricsTest {
             assertEquals(1, context.getBeanAccessStats().totalRequests(), "读取快照不计数");
 
             context.close();
+            assertEquals(new BeanAccessStats(1, 1, 0), context.getBeanAccessStats(), "关闭本身不计数");
             assertThrows(IllegalStateException.class, () -> context.getBean("venueService"), "关闭后拒绝取 Bean");
-            assertEquals(new BeanAccessStats(1, 1, 0), context.getBeanAccessStats(), "关闭与拒绝查询都不计数");
+            assertEquals(new BeanAccessStats(2, 1, 1), context.getBeanAccessStats(), "关闭后的显式查询计一次失败");
         }
     }
 

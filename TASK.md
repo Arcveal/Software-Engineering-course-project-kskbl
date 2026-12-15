@@ -53,4 +53,4 @@
 └── MiniSpring源代码.zip
 ```
 
-设计文档使用课程提供的封面。源代码压缩包打开直接可见根 pom.xml、README.md 和四个模块，排除 target、.git、IDE 文件。将源码解压到新目录执行 mvn clean verify 和两个业务演示，再记录实际结果。当前开发版本不能直接作为最终交付。
+设计文档使用课程提供的封面。源代码压缩包打开直接可见根 pom.xml、README.md 和四个模块，排除 target、.git、IDE 文件。将源码解压到新目录执行 mvn clean verify 和两个业务演示，再记录实际结果。最终验收时使用 README 中的两条演示命令。
