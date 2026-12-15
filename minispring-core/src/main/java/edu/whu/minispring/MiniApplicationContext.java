@@ -8,9 +8,8 @@ public final class MiniApplicationContext implements BeanFactory, AutoCloseable 
     private enum State { NEW, RUNNING, CLOSED }
 
     private final DefaultBeanFactory factory;
+    private final MetricsBeanFactory metrics;
     private State state = State.NEW;
-    private long successes;
-    private long failures;
 
     public MiniApplicationContext() {
         this(System.out::println);
@@ -18,6 +17,7 @@ public final class MiniApplicationContext implements BeanFactory, AutoCloseable 
 
     public MiniApplicationContext(Consumer<String> trace) {
         factory = new DefaultBeanFactory(new ProxyFactory(Objects.requireNonNull(trace)));
+        metrics = new MetricsBeanFactory(factory);
     }
 
     public void register(String name, Class<?> type, ScopeType scope) {
@@ -33,31 +33,21 @@ public final class MiniApplicationContext implements BeanFactory, AutoCloseable 
         state = State.RUNNING;
     }
 
+    // 状态校验在统计之外：未启动或已关闭的查询被拒绝，且不进入访问统计。
     @Override
     public Object getBean(String name) {
-        return request(() -> factory.getBean(name));
+        require(State.RUNNING);
+        return metrics.getBean(name);
     }
 
     @Override
     public <T> T getBean(Class<T> type) {
-        return request(() -> factory.getBean(type));
-    }
-
-    // 场地联调基线。2 号将计数逻辑迁入 MetricsBeanFactory，保持对外统计口径。
-    private <T> T request(java.util.function.Supplier<T> lookup) {
-        try {
-            require(State.RUNNING);
-            T bean = lookup.get();
-            successes++;
-            return bean;
-        } catch (RuntimeException error) {
-            failures++;
-            throw error;
-        }
+        require(State.RUNNING);
+        return metrics.getBean(type);
     }
 
     public BeanAccessStats getBeanAccessStats() {
-        return new BeanAccessStats(successes + failures, successes, failures);
+        return metrics.snapshot();
     }
 
     private void require(State expected) {
