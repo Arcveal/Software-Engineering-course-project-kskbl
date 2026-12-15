@@ -1,6 +1,6 @@
 # MiniSpring 容器设计与验证（1 号，T01–T08）
 
-基于 main 的 28ed78b，开发分支为 feature/ioc。本文供组长整合。根 README 和 ARCHITECTURE 中的“待接入”描述属于原始基线，整合时需更新。
+基于 main 的 28ed78b，开发分支为 feature/ioc。下文保留分支阶段的对照结果，最终整合数据见根目录 README。
 
 ## 1. 问题与边界
 
@@ -27,7 +27,7 @@
 
 ## 3. 结构模型与设计选择
 
-实线表示本分支持有或使用的对象，空心三角表示接口实现。MetricsBeanFactory 相关关系标为待接入，供 2 号合入后更新。当前 MiniApplicationContext.request 直接统计外部获取，内部 resolve 只调用工厂，避免重复计数。
+上下文通过 MetricsBeanFactory 统计显式查询。工厂内部的 resolve 直接解析依赖，不重复计数。
 
 ```mermaid
 classDiagram
@@ -53,7 +53,7 @@ classDiagram
     }
     BeanFactory <|.. MiniApplicationContext
     BeanFactory <|.. DefaultBeanFactory
-    MiniApplicationContext --> DefaultBeanFactory : 注册、查找与清理
+    MiniApplicationContext --> DefaultBeanFactory : 注册与清理
     DefaultBeanFactory --> BeanDefinition : definitions
     DefaultBeanFactory --> BeanScope : 按 ScopeType 选择
     BeanScope <|.. PrototypeScope
@@ -62,8 +62,8 @@ classDiagram
     Instance --> BeanLifecycle : 持有原始目标
     DefaultBeanFactory --> BeanLifecycle : 校验与初始化
     DefaultBeanFactory --> ProxyFactory : wrap
-    MiniApplicationContext ..> MetricsBeanFactory : 待接入
-    MetricsBeanFactory ..> BeanFactory : 计划包装
+    MiniApplicationContext --> MetricsBeanFactory : 外部查询
+    MetricsBeanFactory --> BeanFactory : 包装
 ```
 
 Instance 指 BeanScope.Instance，包含 exposed 和 lifecycle。代理可能只暴露业务接口，销毁方法常不在接口上，因此必须保留绑定原始目标的 BeanLifecycle。
@@ -80,7 +80,7 @@ Instance 指 BeanScope.Instance，包含 exposed 和 lifecycle。代理可能只
 
 ## 4. 执行模型与 Bean 创建时序
 
-以 VenueDemo 为例。图中 F 是 DefaultBeanFactory，S 是同一容器内的 SingletonScope。场地类没有生命周期注解，initialize 在此例只做空检查。带回调的真实调用由 LifecycleTest 中的 Managed 和 Journal 验证。
+以 VenueDemo 为例。图中 F 是 DefaultBeanFactory，S 是同一容器内的 SingletonScope。场地类没有生命周期注解，initialize 在此例只做空检查。带回调的真实调用由 LifecycleTest 中的 Managed 和 Journal 验证。 图中将统计装饰器的转发折叠到 C 与 F 之间，完整路径见 AOP.md。
 
 ```mermaid
 sequenceDiagram
