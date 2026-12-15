@@ -132,6 +132,24 @@ class AopProxyTest {
         }
     }
 
+    public static class BareGadget {
+        @Monitored
+        public String work() {
+            return "bare";
+        }
+    }
+
+    @Test
+    void monitoredClassWithoutInterfaceIsRejectedAtCreation() {
+        try (var context = new MiniApplicationContext(event -> { })) {
+            context.register("bare", BareGadget.class, SINGLETON);
+            context.start();
+
+            var error = assertThrows(IllegalArgumentException.class, () -> context.getBean("bare"));
+            assertTrue(error.getMessage().contains("需要业务接口"), error.getMessage());
+        }
+    }
+
     private static void assertTrace(List<String> trace) {
         assertEquals(List.of("log-enter", "timer-start", "target", "timer-end", "log-exit"),
                 trace.stream().map(event -> event.split(" ")[0]).toList());
