@@ -94,6 +94,19 @@ class BorrowEventListenerTest {
         assertEquals(0, audit.count());
     }
 
+    @Test
+    void registeringSameListenerTwiceDoesNotDuplicateDelivery() {
+        BorrowAuditListener audit = new BorrowAuditListener();
+        SynchronousBorrowEventPublisher publisher = new SynchronousBorrowEventPublisher();
+        publisher.addListener(audit);
+        publisher.addListener(audit);
+
+        publisher.publish(
+                new BorrowSucceededEvent(new BorrowRecord("S-001", "B-001", 14)));
+
+        assertEquals(1, audit.count());
+    }
+
     private static BorrowerRecipientDirectory recipients() {
         return new BorrowerRecipientDirectory()
                 .register("S-001", "13800000001")

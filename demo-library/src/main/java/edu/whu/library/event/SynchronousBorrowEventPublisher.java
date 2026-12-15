@@ -16,7 +16,11 @@ public final class SynchronousBorrowEventPublisher implements BorrowEventPublish
     public SynchronousBorrowEventPublisher() {}
 
     public void addListener(BorrowSucceededListener listener) {
-        listeners.add(Objects.requireNonNull(listener, "监听器不能为空"));
+        BorrowSucceededListener required =
+                Objects.requireNonNull(listener, "监听器不能为空");
+        if (!listeners.contains(required)) {
+            listeners.add(required);
+        }
     }
 
     @Override

@@ -37,23 +37,18 @@ LibraryBorrowWorkflow
 
 ## 后续装配
 
-4号 PR 合并后，`LibraryDemo` 应先注册借阅相关 Bean，再注册本模块 Bean。每个演示容器只注册一种 `NoticeSender`，避免按类型解析出现歧义。
+4号 PR 合并后，`LibraryDemo` 应先注册借阅相关 Bean，再调用 `LibraryEventConfiguration.register(...)` 注册本模块 Bean。每个演示容器只注册一种 `NoticeSender`，避免按类型解析出现歧义。
 
 邮件演示：
 
 ```java
-context.register("recipientDirectory", BorrowerRecipientDirectory.class, SINGLETON);
-context.register("noticeSender", RecordingNoticeSender.class, SINGLETON);
-context.register("notificationListener", BorrowNotificationListener.class, SINGLETON);
-context.register("auditListener", BorrowAuditListener.class, SINGLETON);
-context.register("eventPublisher", SynchronousBorrowEventPublisher.class, SINGLETON);
+LibraryEventConfiguration.register(context, LibraryEventConfiguration.Channel.EMAIL);
 ```
 
-短信演示将 `noticeSender` 替换为 `SmsNoticeAdapter`，并注册其依赖：
+短信演示只需改变装配渠道：
 
 ```java
-context.register("smsClient", LegacySmsClient.class, SINGLETON);
-context.register("noticeSender", SmsNoticeAdapter.class, SINGLETON);
+LibraryEventConfiguration.register(context, LibraryEventConfiguration.Channel.SMS);
 ```
 
 启动容器后，在实际借阅前完成收件人配置和监听器注册：
@@ -63,13 +58,10 @@ BorrowerRecipientDirectory recipients =
         context.getBean(BorrowerRecipientDirectory.class);
 recipients.register("S-001", "13800000001");
 
-SynchronousBorrowEventPublisher publisher =
-        context.getBean(SynchronousBorrowEventPublisher.class);
-publisher.addListener(context.getBean(BorrowNotificationListener.class));
-publisher.addListener(context.getBean(BorrowAuditListener.class));
+LibraryEventConfiguration.attachListeners(context);
 ```
 
-`SynchronousBorrowEventPublisher` 使用无参构造器和显式 `addListener(...)`，避免向容器引入当前不支持的集合注入。
+`LibraryEventConfiguration` 负责注册通知发送器、收件人目录、监听器和事件发布器，并统一选择邮件或短信渠道。`SynchronousBorrowEventPublisher` 使用无参构造器和显式 `addListener(...)`，避免向容器引入当前不支持的集合注入；重复登记同一个监听器不会导致重复触发。
 
 ## 自动化验证
 
@@ -83,6 +75,9 @@ publisher.addListener(context.getBean(BorrowAuditListener.class));
 | `BorrowEventListenerTest.t17_...` | 切换短信渠道不改变事件、监听器和审计逻辑 |
 | `BorrowEventListenerTest.notificationFailure...` | 通知失败传播给调用者，同时审计仍收到事件 |
 | `BorrowEventListenerTest.noEvent...` | 不发布事件时两个监听器均不触发 |
+| `BorrowEventListenerTest.registeringSameListenerTwice...` | 重复登记同一监听器不会重复投递 |
+| `LibraryEventConfigurationTest.emailChannel...` | 真实容器完成模拟邮件装配与投递 |
+| `LibraryEventConfigurationTest.smsChannel...` | 真实容器完成短信装配，事件与审计流程不变 |
 
 ## 设计模式证据
 
