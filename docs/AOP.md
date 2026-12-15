@@ -21,7 +21,7 @@
 | T12 统计 | MetricsBeanFactory 装饰 BeanFactory，名称与类型两个入口各计一次；成功累加成功数，运行时异常先记失败再原样抛出。 | BeanMetricsTest.t12_countsBothEntriesAndRethrowsFailure（3 次调用得 2 成功 1 失败） |
 | T13 口径 | 状态校验位于统计之外：注册、启动、构造注入、关闭、读取快照均不计数；关闭后查询被拒绝且不计数；装饰不改变作用域与代理语义。 | t13_internalLookupsRegistrationAndLifecycleAreNotCounted、t13_decoratedFactoryKeepsScopeAndProxySemantics |
 
-额外边界：@Monitored 标在无接口类上在创建 Bean 时即报错；未标注的 Bean 直接返回原对象，不产生代理。测试全部使用断言，不以控制台输出代替。
+额外边界：@Monitored 标在无接口类上在创建 Bean 时即报错（monitoredClassWithoutInterfaceIsRejectedAtCreation）；未标注的 Bean 直接返回原对象，不产生代理。测试全部使用断言，不以控制台输出代替。
 
 ## 3. 结构模型与设计选择
 
@@ -130,17 +130,28 @@ sequenceDiagram
     G->>G: target
     G->>I: proceed(3)，下标等于链长
     I->>S: method.invoke 原始对象
-    S-->>I: 回执
-    I-->>G: 回执
-    G-->>T: 回执
-    T->>T: finally 记录 timer-end 与耗时
-    T-->>L: 回执
-    L->>L: finally 记录 log-exit
-    L-->>P: 回执
-    P-->>U: 同一回执
+    alt 目标正常返回
+        S-->>I: 回执
+        I-->>G: 回执
+        G-->>T: 回执
+        T->>T: finally 记录 timer-end 与耗时
+        T-->>L: 回执
+        L->>L: finally 记录 log-exit
+        L-->>P: 回执
+        P-->>U: 同一回执
+    else 目标抛出运行时异常
+        S-->>I: 运行时异常
+        I-->>G: 解包 InvocationTargetException 后原样抛出
+        G-->>T: 同一异常实例，target 不再执行
+        T->>T: finally 记录 timer-end 与耗时
+        T-->>L: 同一异常实例
+        L->>L: finally 记录 log-exit
+        L-->>P: 同一异常实例
+        P-->>U: 未被包装
+    end
 ```
 
-异常路径：目标抛出运行时异常时，链尾解包后原样向上抛，Target 不再二次调用，Timer 与 Log 的 finally 依次记录 timer-end、log-exit，异常对象本身不被包装。AopProxyTest.t10 用 assertSame 校验抛出的就是目标里那个实例。
+异常路径不改变链的执行顺序：计时与日志的 finally 依内到外执行，异常对象本身不被包装。AopProxyTest.t10 用 assertSame 校验抛出的就是目标里那个实例。
 
 若方法未标注 @Monitored，代理 handler 直接转发，轨迹为空；若类没有任何 @Monitored 方法，wrap 直接返回原对象，连代理都不创建。若类标注了 @Monitored 却没有接口，创建 Bean 时立即失败。
 
@@ -157,10 +168,10 @@ java "-Dstdout.encoding=UTF-8" -cp "demo-venue/target/classes;minispring-core/ta
 | 2026-12-15 的运行范围 | 执行 | 失败 | 错误 | 跳过 |
 |---|---:|---:|---:|---:|
 | 基线 98671ff（IoC 15、图书 11、场地 3） | 29 | 0 | 0 | 0 |
-| 基线 98671ff 叠加 AopProxyTest 对照实验 | 5 | 0 | 0 | 0 |
-| feature/aop 全量（AOP 5、统计 3、IoC 15、图书 11、场地 3） | 37 | 0 | 0 | 0 |
+| 基线 98671ff 叠加 AopProxyTest 对照实验 | 6 | 0 | 0 | 0 |
+| feature/aop 全量（AOP 6、统计 3、IoC 15、图书 11、场地 3） | 38 | 0 | 0 | 0 |
 
-**对照实验结论**　把 AopProxyTest 放到基线 98671ff 上运行，5 项全部通过，说明旧的 ProxyFactory 已经满足 T09–T11 的可观察行为，本次改造是把内联的 trace 语句替换为拦截器链，属于结构重构而非行为修复。测试能否证明链真的存在？不能，它只能保证对外语义不变；链的合理性由 T12–T13 与结构本身承担。
+**对照实验结论**　把 AopProxyTest 放到基线 98671ff 上运行，6 项全部通过，说明旧的 ProxyFactory 已经满足 T09–T11 的可观察行为，本次改造是把内联的 trace 语句替换为拦截器链，属于结构重构而非行为修复。测试能否证明链真的存在？不能，它只能保证对外语义不变；链的合理性由 T12–T13 与结构本身承担。
 
 统计口径的差异则真实存在。同一个探针在基线上得到 `BeanAccessStats[totalRequests=2, successfulRequests=1, failedRequests=1]`，本分支为 `totalRequests=1, successfulRequests=1, failedRequests=0`：基线把关闭后的拒绝查询计了一次失败，本分支按 T13 把状态校验移到计数之外，关闭、注册、启动、快照读取都不再计数。
 
