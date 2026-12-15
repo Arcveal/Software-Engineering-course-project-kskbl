@@ -1,6 +1,6 @@
 # 借阅事件、通知与短信适配
 
-本说明对应5号成员负责的 `feature/events` 分支。当前提交只新增事件、通知和短信适配代码及测试，不修改容器、场地登记或4号负责的借阅规则。
+本说明对应5号成员负责的事件、通知和短信适配模块。代码通过 `feature/events` 分支实现，不修改容器、场地登记或借阅规则；`LibraryDemo` 只负责把已有组件装配到真实容器。
 
 ## 职责边界
 
@@ -35,19 +35,14 @@ LibraryBorrowWorkflow
 
 该格式不是公共接口。如果小组统一了其他格式，只需修改这一处和对应断言。
 
-## 后续装配
+## 最终装配与演示
 
-4号 PR 合并后，`LibraryDemo` 应先注册借阅相关 Bean，再调用 `LibraryEventConfiguration.register(...)` 注册本模块 Bean。每个演示容器只注册一种 `NoticeSender`，避免按类型解析出现歧义。
+`LibraryDemo.registerBeans(context, channel)` 注册借阅业务 Bean，并调用 `LibraryEventConfiguration.register(...)` 注册本模块 Bean。每个演示容器只注册一种 `NoticeSender`，避免按类型解析出现歧义。
 
-邮件演示：
+邮件和短信演示只需改变渠道参数：
 
 ```java
 LibraryEventConfiguration.register(context, LibraryEventConfiguration.Channel.EMAIL);
-```
-
-短信演示只需改变装配渠道：
-
-```java
 LibraryEventConfiguration.register(context, LibraryEventConfiguration.Channel.SMS);
 ```
 
@@ -62,6 +57,30 @@ LibraryEventConfiguration.attachListeners(context);
 ```
 
 `LibraryEventConfiguration` 负责注册通知发送器、收件人目录、监听器和事件发布器，并统一选择邮件或短信渠道。`SynchronousBorrowEventPublisher` 使用无参构造器和显式 `addListener(...)`，避免向容器引入当前不支持的集合注入；重复登记同一个监听器不会导致重复触发。
+
+在仓库根目录运行两套演示：
+
+```powershell
+mvn clean verify
+java "-Dstdout.encoding=UTF-8" -cp "demo-library/target/classes;minispring-core/target/classes" edu.whu.library.LibraryDemo
+```
+
+实际演示输出包括：
+
+```text
+=== EMAIL 通知演示 ===
+借阅记录 BorrowRecord[borrowerId=S-001, bookId=B-001, days=14]
+图书状态 BORROWED
+模拟邮件 [Notice[recipient=s001@example.edu, message=借阅成功:借阅者=S-001,图书=B-001,借期=14天]]
+审计事件数 1
+调用轨迹 [log-enter, timer-start, target, timer-end ... ns, log-exit]
+=== SMS 通知演示 ===
+借阅记录 BorrowRecord[borrowerId=S-001, bookId=B-001, days=14]
+图书状态 BORROWED
+短信调用 [SmsCall[phone=13800000001, text=借阅成功:借阅者=S-001,图书=B-001,借期=14天]]
+审计事件数 1
+调用轨迹 [log-enter, timer-start, target, timer-end ... ns, log-exit]
+```
 
 ## 自动化验证
 
@@ -78,6 +97,11 @@ LibraryEventConfiguration.attachListeners(context);
 | `BorrowEventListenerTest.registeringSameListenerTwice...` | 重复登记同一监听器不会重复投递 |
 | `LibraryEventConfigurationTest.emailChannel...` | 真实容器完成模拟邮件装配与投递 |
 | `LibraryEventConfigurationTest.smsChannel...` | 真实容器完成短信装配，事件与审计流程不变 |
+| `LibraryFlowIntegrationTest.t16_successfulBorrow...` | 真实借阅成功后通知与审计各一次 |
+| `LibraryFlowIntegrationTest.t16_rejectedBorrow...` | 借阅失败不改变状态、记录、通知和审计结果 |
+| `LibraryFlowIntegrationTest.t18_l06_l07...` | 真实短信借阅经过接口代理，第三方接口调用一次 |
+
+2026-12-15 在合并1号和4号代码后的最新 `main` 上，使用 JDK 21、Maven 3.9.11 执行 `mvn clean verify`：41项测试全部通过，0失败。事件模块共12项测试，其中包含上述3项真实借阅集成测试。
 
 ## 设计模式证据
 
