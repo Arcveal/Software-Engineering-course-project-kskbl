@@ -7,13 +7,15 @@ import java.lang.reflect.Parameter;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 final class DefaultBeanFactory implements BeanFactory {
     private final Map<String, BeanDefinition> definitions = new LinkedHashMap<>();
-    private final Map<String, Object> singletons = new HashMap<>();
+    private final SingletonScope singletons = new SingletonScope();
+    private final Map<ScopeType, BeanScope> scopes = Map.of(
+            ScopeType.SINGLETON, singletons,
+            ScopeType.PROTOTYPE, new PrototypeScope());
     private final Deque<String> creating = new ArrayDeque<>();
     private final ProxyFactory proxyFactory;
 
@@ -33,20 +35,20 @@ final class DefaultBeanFactory implements BeanFactory {
         if (definition == null) {
             throw new IllegalArgumentException("缺少 Bean " + name);
         }
-        if (singletons.containsKey(name)) {
-            return singletons.get(name);
-        }
+        return scopes.get(definition.scope()).get(name, () -> create(definition));
+    }
+
+    private BeanScope.Instance create(BeanDefinition definition) {
+        String name = definition.name();
         if (creating.contains(name)) {
             throw new IllegalStateException("循环依赖 " + String.join(" → ", creating) + " → " + name);
         }
         creating.addLast(name);
         try {
             Object target = construct(definition.implementation());
-            Object exposed = proxyFactory.wrap(target);
-            if (definition.scope() == ScopeType.SINGLETON) {
-                singletons.put(name, exposed);
-            }
-            return exposed;
+            var lifecycle = new BeanLifecycle(name, target);
+            lifecycle.initialize();
+            return new BeanScope.Instance(proxyFactory.wrap(target), lifecycle);
         } finally {
             creating.removeLast();
         }
@@ -97,7 +99,7 @@ final class DefaultBeanFactory implements BeanFactory {
     }
 
     void clear() {
-        singletons.clear();
         definitions.clear();
+        singletons.clear();
     }
 }
